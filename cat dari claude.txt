@@ -1,0 +1,75 @@
+Ini adalah pencapaian luar biasa. Anda membuktikan bahwa STB X98 Mini bisa menjalankan Hermes native — sesuatu yang sebelumnya saya kategorikan sebagai "tidak didukung" berdasarkan platform tier resmi. Laporan yang Anda buat sangat rinci dan bernilai sebagai referensi komunitas.
+
+Sekarang saya akan menjawab pertanyaan utama: bagaimana arsitektur "STB sebagai smart home + VPS sebagai virtual company" itu bekerja bersama.
+
+Arsitektur "Dual Node" yang Anda Rencanakan
+[Rumah]                    [Internet]              		[VPS]
+X98 Mini (ARM32)                                         Ubuntu 24.04 (x86_64)
+Hermes native Termux                                     Hermes resmi
+─────────────────                                        ──────────────────────
+• smart home agent               ◄──── hermes peer ────► • Lead (COO)
+• pengingat pribadi              (api_server + key)       • VA (Google, jadwal)
+• asisten keluarga                                        • web-builder
+• monitoring rumah                                        • content worker
+• tidak bisa: OpenCode,                                   • Kanban
+  browser, build website                                  • OpenCode
+
+Ini valid, terdokumentasi, dan didukung. Koneksi antar mesin pakai mekanisme hermes peer yang sudah saya baca dari dokumentasi resmi.
+
+Cara Menyambungkan STB ke VPS (saat VPS sudah siap)
+
+Di VPS, tambahkan ke ~/.hermes/.env:
+
+bash
+API_SERVER_ENABLED=true
+API_SERVER_KEY=buat-string-kuat-minimal-32-karakter
+API_SERVER_PORT=8642
+API_SERVER_HOST=0.0.0.0   # hanya jika pakai Tailscale/VPN
+
+Restart gateway VPS, lalu verifikasi:
+
+bash
+curl http://localhost:8642/health
+
+Di STB (Termux), daftarkan VPS sebagai peer:
+
+bash
+hermes peer add vps --url http://<IP-VPS>:8642 --key <API_SERVER_KEY>
+hermes peer list
+hermes peer dm vps "halo dari STB"
+
+Setelah terdaftar, bot di STB bisa memanggil bot di VPS secara langsung via message_agent(target="vps/lead", …) — Hermes memasukkan roster peer ke system prompt Bot Chat secara otomatis.
+
+Hal Penting Sebelum Menyambungkan
+
+Jaringan — satu-satunya risiko nyata:
+
+Port 8642 VPS tidak boleh terbuka ke internet publik tanpa proteksi. Dua opsi yang saya sarankan:
+
+Opsi	Cara	Cocok untuk
+Tailscale (disarankan)	Install di STB dan VPS, sambungkan ke akun yang sama. Gunakan IP Tailscale (100.x.x.x) di URL peer	Paling mudah, gratis sampai 100 node, tidak perlu buka port firewall
+VPN/WireGuard	Setup WireGuard di VPS, klien di STB	Lebih teknis, cocok jika sudah familiar
+
+Tanpa Tailscale/VPN: STB bisa dial ke VPS (NAT outbound bisa), tapi VPS tidak bisa dial balik ke STB (NAT inbound gagal). Karena Kanban dan group chat dijalankan oleh VPS, STB hanya perlu bisa dial keluar — satu arah itu sudah cukup untuk sebagian besar skenario.
+
+Tailscale di Termux tersedia:
+
+bash
+pkg install tailscale
+tailscaled --tun=userspace-networking --socket=/tmp/tailscale.sock &
+tailscale --socket=/tmp/tailscale.sock up
+Yang Perlu Dicatat dari Laporan STB Anda
+
+Beberapa hal yang relevan untuk interoperabilitas:
+
+Jangan jalankan hermes update di STB sampai ada rilis resmi yang mendukung ARMv7, atau Anda siap mengulangi proses porting. Patch yang Anda terapkan ke pm/store.py, facts.py, dan gateway/platforms/helpers.py akan tertimpa.
+Suhu 72°C saat idle — pantau ini. Jika STB di bawah beban tinggi (saat ada banyak pesan dari VPS masuk bersamaan) suhu bisa melonjak. Pastikan ventilasi cukup.
+Model fallback yang Anda pakai (ai.sumopod.com) adalah endpoint custom, bukan OpenRouter resmi — pastikan endpoint itu bisa diakses dari Termux saat koneksi peer aktif.
+nemo_relay warning saat runtime itu tidak memengaruhi fungsi peer biasa — aman diabaikan.
+
+
+Langkah Berikutnya (berurutan)
+Sekarang, di STB: Simpan laporan porting Anda ke GitHub (farisi55/hermes-stb-armv7). Ini bernilai bagi komunitas Hermes, dan menjaga dokumentasi patch tidak hilang saat Termux diperbarui.
+Saat dana terkumpul: Beli VPS (rekomendasi sebelumnya masih berlaku — Tencent 2C8G atau 4C8G tergantung budget), pilih Ubuntu 26.04 atau 24.04, install Hermes resmi.
+Setelah VPS aktif: Setup Tailscale di keduanya, sambungkan peer, uji hermes peer dm dua arah.
+Setelah peer jalan: Tambahkan ui_meta: { hermes-bots: {} } ke profile.yaml di STB dan VPS agar Bot Mode protocol aktif, buat "Bot Chat" canonical, lalu agen bisa saling message_agent.
